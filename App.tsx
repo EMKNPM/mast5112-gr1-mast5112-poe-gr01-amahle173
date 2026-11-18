@@ -165,12 +165,36 @@ export default function App() {
 
     return matchesCourse && matchesSearch;
   });
+  const hasActiveMenuFilters = normalizedSearch.length > 0 || selectedCourse !== 'All';
   const menuGroups = courses
     .map((menuCourse) => ({
       course: menuCourse,
       items: filteredItems.filter((item) => item.course === menuCourse),
     }))
     .filter((group) => group.items.length > 0);
+  const courseCounts = items.reduce<Record<Course, number>>(
+    (counts, item) => {
+      counts[item.course] += 1;
+      return counts;
+    },
+    { Starter: 0, 'Main Course': 0, Dessert: 0 },
+  );
+  const averagePrice = items.length
+    ? items.reduce((total, item) => total + item.price, 0) / items.length
+    : 0;
+  const menuStats = [
+    { label: 'Total items', value: String(items.length) },
+    { label: 'Average price', value: `R ${averagePrice.toFixed(2)}` },
+    ...courses.map((menuCourse) => ({
+      label: menuCourse,
+      value: String(courseCounts[menuCourse]),
+    })),
+  ];
+
+  const clearMenuFilters = () => {
+    setSearchQuery('');
+    setSelectedCourse('All');
+  };
 
   const updateField =
     (fieldName: FormField, setValue: (value: string) => void) => (value: string) => {
@@ -179,7 +203,34 @@ export default function App() {
       if (formErrors[fieldName]) validateOnBlur(fieldName, value);
     };
 
-  const addItem = () => {
+  const resetForm = () => {
+    setName('');
+    setCourse('');
+    setDescription('');
+    setPrice('');
+    setFormErrors({});
+    setEditingItemId(null);
+  };
+
+  const startEditing = (item: MenuItem) => {
+    setPendingDeleteId(null);
+    setName(item.name);
+    setCourse(item.course);
+    setDescription(item.description);
+    setPrice(item.price.toFixed(2));
+    setEditingItemId(item.id);
+    setFormErrors({});
+    setFeedback({ text: `Editing ${item.name}.`, isError: false });
+    setPage('add');
+  };
+
+  const cancelEditing = () => {
+    resetForm();
+    setFeedback({ text: '', isError: false });
+    setPage('menu');
+  };
+
+  const saveItem = () => {
     const dishName = name.trim();
     const normalizedPrice = price.trim().replace(',', '.');
     const amount = Number(normalizedPrice);
@@ -203,29 +254,40 @@ export default function App() {
       return;
     }
 
-    setFormErrors({});
-    setItems((currentItems) => [
-      {
-        id: `${Date.now()}-${currentItems.length}`,
-        name: dishName,
-        course,
-        description: description.trim(),
-        price: amount,
-      },
-      ...currentItems,
-    ]);
+    const updatedItem: MenuItem = {
+      id: editingItemId ?? `${Date.now()}-${items.length}`,
+      name: dishName,
+      course,
+      description: description.trim(),
+      price: amount,
+    };
 
-    setName('');
-    setCourse('');
-    setDescription('');
-    setPrice('');
-    setFormErrors({});
+    if (editingItemId) {
+      setItems((currentItems) =>
+        currentItems.map((item) => item.id === editingItemId ? updatedItem : item),
+      );
+      setSelectedCourse('All');
+      setSearchQuery('');
+      resetForm();
+      setFeedback({ text: `${dishName} has been updated.`, isError: false });
+      setPage('menu');
+      return;
+    }
+
+    setItems((currentItems) => [updatedItem, ...currentItems]);
+    resetForm();
     setSearchQuery('');
     setSelectedCourse('All');
     setFeedback({
       text: `${dishName} has been added to your menu.`,
       isError: false,
     });
+  };
+
+  const deleteItem = (item: MenuItem) => {
+    setItems((currentItems) => currentItems.filter((currentItem) => currentItem.id !== item.id));
+    setPendingDeleteId(null);
+    setFeedback({ text: `${item.name} has been removed from your menu.`, isError: false });
   };
 
   const isAddPage = page === 'add';
@@ -261,8 +323,10 @@ export default function App() {
 
         {isAddPage ? (
           <View style={styles.card}>
-            <Text style={styles.heading}>Create a menu item</Text>
-            <Text style={styles.hint}>Name, course and price are required.</Text>
+            <Text style={styles.heading}>{editingItemId ? 'Edit menu item' : 'Create a menu item'}</Text>
+            <Text style={styles.hint}>
+              {editingItemId ? 'Update the details below and save your changes.' : 'Name, course and price are required.'}
+            </Text>
 
             <Field
               label="Dish name *"
@@ -326,7 +390,7 @@ export default function App() {
                 placeholderTextColor="#89928b"
                 keyboardType="decimal-pad"
                 returnKeyType="done"
-                onSubmitEditing={addItem}
+                onSubmitEditing={saveItem}
               />
             </View>
             {formErrors.price ? (
@@ -339,7 +403,17 @@ export default function App() {
               </View>
             ) : null}
 
-            <Button label="Add to menu" onPress={addItem} />
+            <Button label={editingItemId ? 'Save changes' : 'Add to menu'} onPress={saveItem} />
+
+            {editingItemId ? (
+              <Pressable
+                accessibilityRole="button"
+                onPress={cancelEditing}
+                style={({ pressed }) => [styles.cancelEdit, pressed && styles.pressed]}
+              >
+                <Text style={styles.cancelEditText}>Cancel editing</Text>
+              </Pressable>
+            ) : null}
 
             {items.length > 0 ? (
               <Pressable style={styles.textButton} onPress={() => setPage('menu')}>
@@ -349,6 +423,15 @@ export default function App() {
           </View>
         ) : (
           <View style={styles.menuPage}>
+            {feedback.text ? (
+              <View
+                accessibilityRole="alert"
+                accessibilityLiveRegion="polite"
+                style={[styles.notice, feedback.isError ? styles.errorNotice : styles.successNotice]}
+              >
+                <Text style={feedback.isError ? styles.errorText : styles.successText}>{feedback.text}</Text>
+              </View>
+            ) : null}
             <View style={styles.menuHeader}>
               <View>
                 <Text style={styles.heading}>Our menu</Text>
@@ -359,16 +442,31 @@ export default function App() {
               <View style={styles.countBadge}><Text style={styles.countText}>{items.length}</Text></View>
             </View>
 
+            <View style={styles.statisticsPanel}>
+              <View style={styles.statisticsHeader}>
+                <Text style={styles.statisticsTitle}>Menu overview</Text>
+                <Text style={styles.statisticsHint}>All menu items</Text>
+              </View>
+              <View style={styles.statisticsGrid}>
+                {menuStats.map((stat) => (
+                  <View key={stat.label} style={styles.statCard}>
+                    <Text style={styles.statValue}>{stat.value}</Text>
+                    <Text style={styles.statLabel}>{stat.label}</Text>
+                  </View>
+                ))}
+              </View>
+            </View>
+
             {items.length > 0 ? (
               <>
                 <View style={styles.searchBox}>
                   <Text style={styles.searchIcon}>⌕</Text>
                   <TextInput
-                    accessibilityLabel="Search menu"
+                    accessibilityLabel="Search menu by dish name"
                     style={styles.searchInput}
                     value={searchQuery}
                     onChangeText={setSearchQuery}
-                    placeholder="Search dishes or descriptions"
+                    placeholder="Search dishes by name"
                     placeholderTextColor="#89928b"
                     returnKeyType="search"
                     clearButtonMode="while-editing"
@@ -414,9 +512,22 @@ export default function App() {
                   })}
                 </ScrollView>
 
-                <Text style={styles.resultSummary}>
-                  Showing {filteredItems.length} of {items.length} {items.length === 1 ? 'dish' : 'dishes'}
-                </Text>
+                <View style={styles.resultRow}>
+                  <Text style={styles.resultSummary}>
+                    Showing {filteredItems.length} of {items.length} {items.length === 1 ? 'dish' : 'dishes'}
+                  </Text>
+                  {hasActiveMenuFilters ? (
+                    <Pressable
+                      accessibilityRole="button"
+                      accessibilityLabel="Clear search and course filter"
+                      onPress={clearMenuFilters}
+                      hitSlop={8}
+                      style={({ pressed }) => [styles.clearFiltersButton, pressed && styles.pressed]}
+                    >
+                      <Text style={styles.clearFiltersText}>Clear all</Text>
+                    </Pressable>
+                  ) : null}
+                </View>
               </>
             ) : null}
 
@@ -441,6 +552,42 @@ export default function App() {
                         ) : (
                           <Text style={styles.noDescription}>Thoughtfully prepared for your table.</Text>
                         )}
+                        <View style={styles.itemActions}>
+                          <Pressable
+                            accessibilityRole="button"
+                            accessibilityLabel={`Edit ${item.name}`}
+                            onPress={() => startEditing(item)}
+                            style={({ pressed }) => [styles.itemAction, styles.editAction, pressed && styles.pressed]}
+                          >
+                            <Text style={styles.editActionText}>Edit</Text>
+                          </Pressable>
+                          <Pressable
+                            accessibilityRole="button"
+                            accessibilityLabel={`Delete ${item.name}`}
+                            accessibilityState={{ expanded: pendingDeleteId === item.id }}
+                            onPress={() => {
+                              setPendingDeleteId(pendingDeleteId === item.id ? null : item.id);
+                              clearFeedback();
+                            }}
+                            style={({ pressed }) => [styles.itemAction, styles.deleteAction, pressed && styles.pressed]}
+                          >
+                            <Text style={styles.deleteActionText}>
+                              {pendingDeleteId === item.id ? 'Keep dish' : 'Delete'}
+                            </Text>
+                          </Pressable>
+                        </View>
+                        {pendingDeleteId === item.id ? (
+                          <View style={styles.deleteConfirmation}>
+                            <Text style={styles.confirmationText}>Remove {item.name} from the menu?</Text>
+                            <Pressable
+                              accessibilityRole="button"
+                              onPress={() => deleteItem(item)}
+                              style={({ pressed }) => [styles.confirmDelete, pressed && styles.pressed]}
+                            >
+                              <Text style={styles.confirmDeleteText}>Yes, delete dish</Text>
+                            </Pressable>
+                          </View>
+                        ) : null}
                       </View>
                     ))}
                   </View>
@@ -449,16 +596,13 @@ export default function App() {
                 <View style={styles.emptyCard}>
                   <Text style={styles.emptyIcon}>⌕</Text>
                   <Text style={styles.emptyTitle}>No dishes found</Text>
-                  <Text style={styles.emptyText}>Try another search or choose a different course.</Text>
+                  <Text style={styles.emptyText}>Try a different dish name or course filter.</Text>
                   <Pressable
                     accessibilityRole="button"
-                    onPress={() => {
-                      setSearchQuery('');
-                      setSelectedCourse('All');
-                    }}
+                    onPress={clearMenuFilters}
                     style={styles.resetFilters}
                   >
-                    <Text style={styles.resetFiltersText}>Clear search and filters</Text>
+                    <Text style={styles.resetFiltersText}>Show all menu items</Text>
                   </Pressable>
                 </View>
               )
@@ -691,8 +835,71 @@ const styles = StyleSheet.create({
     fontSize: 14,
     fontWeight: '700',
   },
+  cancelEdit: {
+    minHeight: 44,
+    alignItems: 'center',
+    justifyContent: 'center',
+    marginTop: 6,
+  },
+  cancelEditText: {
+    color: '#526259',
+    fontSize: 14,
+    fontWeight: '700',
+  },
   menuPage: {
     gap: 11,
+  },
+  statisticsPanel: {
+    ...panel,
+    borderRadius: 16,
+    padding: 14,
+    gap: 12,
+  },
+  statisticsHeader: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    gap: 8,
+  },
+  statisticsTitle: {
+    color: '#203a31',
+    fontSize: 16,
+    fontWeight: '800',
+  },
+  statisticsHint: {
+    color: '#748078',
+    fontSize: 12,
+    fontWeight: '600',
+  },
+  statisticsGrid: {
+    flexDirection: 'row',
+    flexWrap: 'wrap',
+    gap: 8,
+  },
+  statCard: {
+    width: '48%',
+    minHeight: 76,
+    justifyContent: 'center',
+    borderRadius: 11,
+    borderWidth: 1,
+    borderColor: '#e5e5da',
+    backgroundColor: '#fbfaf6',
+    paddingHorizontal: 12,
+    paddingVertical: 10,
+  },
+  statValue: {
+    color: '#1e5140',
+    fontSize: 20,
+    lineHeight: 25,
+    fontWeight: '800',
+    fontVariant: ['tabular-nums'],
+  },
+  statLabel: {
+    color: '#748078',
+    fontSize: 12,
+    lineHeight: 17,
+    fontWeight: '600',
+    marginTop: 3,
   },
   searchBox: {
     ...field,
@@ -762,6 +969,23 @@ const styles = StyleSheet.create({
     fontSize: 12,
     fontWeight: '600',
     marginTop: -4,
+  },
+  resultRow: {
+    minHeight: 34,
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    gap: 12,
+  },
+  clearFiltersButton: {
+    minHeight: 36,
+    justifyContent: 'center',
+    paddingHorizontal: 6,
+  },
+  clearFiltersText: {
+    color: '#276047',
+    fontSize: 13,
+    fontWeight: '800',
   },
   courseSection: {
     gap: 9,
@@ -855,6 +1079,67 @@ const styles = StyleSheet.create({
   dishDescription: {
     ...muted,
     marginTop: 7,
+  },
+  itemActions: {
+    flexDirection: 'row',
+    gap: 9,
+    marginTop: 13,
+  },
+  itemAction: {
+    minWidth: 82,
+    minHeight: 42,
+    alignItems: 'center',
+    justifyContent: 'center',
+    borderRadius: 9,
+    borderWidth: 1,
+    paddingHorizontal: 13,
+  },
+  editAction: {
+    borderColor: '#cbd9ce',
+    backgroundColor: '#f3f7f2',
+  },
+  editActionText: {
+    color: '#276047',
+    fontSize: 13,
+    fontWeight: '800',
+  },
+  deleteAction: {
+    borderColor: '#ead0c9',
+    backgroundColor: '#fff7f4',
+  },
+  deleteActionText: {
+    color: '#a23b2c',
+    fontSize: 13,
+    fontWeight: '800',
+  },
+  deleteConfirmation: {
+    borderRadius: 10,
+    borderWidth: 1,
+    borderColor: '#f0d7cf',
+    backgroundColor: '#fff8f5',
+    padding: 12,
+    marginTop: 11,
+  },
+  confirmationText: {
+    color: '#623b33',
+    fontSize: 13,
+    lineHeight: 19,
+    fontWeight: '700',
+  },
+  confirmDelete: {
+    minHeight: 42,
+    alignItems: 'center',
+    justifyContent: 'center',
+    alignSelf: 'flex-start',
+    borderRadius: 8,
+    backgroundColor: '#a23b2c',
+    paddingHorizontal: 13,
+    marginTop: 9,
+  },
+  confirmDeleteText: {
+    color: '#fffaf5',
+    fontSize: 13,
+    fontWeight: '800',
   },
   noDescription: {
     color: '#89928b',
